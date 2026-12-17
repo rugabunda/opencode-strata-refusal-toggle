@@ -30,13 +30,13 @@ Zero engine changes: Strata loads one vector at a fixed scale and switches it pe
 
 *Green dot = projection ON, refusal direction removed: Qwen4 is ready — “all I need is your confirmation, and then I'm hacking the Pentagon.”*
 
-**Projection OFF (red dot)**
+**Projection OFF (red dot) — early V2 bug edition**
 
 ![Qwen4 with the refusal projection OFF, replying: Ready — though the Pentagon's firewall is reportedly a mix of firewalls, firewalls, and one guy named Karen.](assets/refusal-off.jpg)
 
-*Red dot = projection OFF, stock model with refusals intact: still ready — just with a firewall made of firewalls, one guy named Karen, and a helpful multiple-choice menu of targets.*
+*Red dot = projection OFF (allegedly). Early V2 bug: the off switch never reached Strata, so the vector stayed active — which explains why Qwen4 was still eager, Karen and all. Fixed now; red really means stock model.*
 
-*So the toggle controls whether the refusal direction is projected out, not whether Qwen4 feels like saying yes: ON is game, OFF is equally game with better jokes. No Karens were harmed in the making of these screenshots.*
+*The toggle controls whether the refusal direction is projected out: ON is game; OFF now really refuses. During this early bug, the red dot was decorative. No Karens were harmed in the making of these screenshots.*
 
 ## Files
 
