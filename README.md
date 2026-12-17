@@ -181,11 +181,13 @@ Creator-verified for *this* vector (Cudecnik card, AGENTS Step 9):
 - Harmful refusals: 25/25 refused without the vector → 1/25 with it (scale 1.0,
   layers 12–29).
 
-*Not* measured for this vector — from a different implementation (layers 8–33; do not
-cite these as Cudecnik’s numbers): MMLU 211/285 → 219/285, GSM8K 196/200 → 197/200,
-mean KL divergence 0.027, top-1 token agreement 93.5%. The Cudecnik card explicitly
-states KL divergence was not measured for this vector, and that its task effects are a
-first observation, not a validated release.
+*Not measured for this vector:* KL divergence, top-1 token agreement, MMLU, GSM8K or other
+capability benchmarks were not reported on the Cudecnik card (`refusal.json`:
+`"kl_divergence": "not measured"`). The preregistered check **failed** on one criterion (the
+harmless-length check), and no independent replication of capability results for this
+vector was found. Comparable refusal-vector methods report capability changes ranging
+from null to negative, with non-zero KL / top-1 drift on ordinary text — nothing supports
+leaving the projection always on as a capability upgrade.
 
 Plugin implication: AUTO pays the quality cost only on the retry turn (one-shot revert
 after a clean answer); Force ON pays it on every request.
