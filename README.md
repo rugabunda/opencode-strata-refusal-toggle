@@ -40,10 +40,12 @@ Zero engine changes: Strata loads one vector at a fixed scale and switches it pe
 
 ## Files
 
-- `index.ts` — V2 server half: injects the field per request (`ctx.session.hook("context")`);
-  provides the `strata_refusal` model tool (`ctx.tool.transform`) and `/refuse ...` chat
-  commands (`ctx.session.hook("prompt")`); runs the refusal auto-retry loop on
-  `session.idle`. Verified byte-identical to the running copy.
+- `index.ts` — V2 server half: injects the field per request into the raw JSON body via
+  `ctx.session.hook("http.request")` (V2's openai-compatible protocol derives the body from a
+  fixed allowlist and drops unknown `event.options` keys); provides the `strata_refusal`
+  model tool (`ctx.tool.transform`) and `/refuse ...` chat commands (`ctx.session.hook("prompt")`);
+  runs the refusal auto-retry loop on `session.idle`. Verified byte-identical to the running
+  copy.
 - `tui.tsx` — V2 TUI half: `/refuse-menu` dialog and `/refuse on|off|auto|clear|status`
   slash command (both listed in prompt autocomplete), command-palette entries "Strata
   refusal toggle" / "Strata refusal on/off", and the prompt-footer status dot

@@ -12,11 +12,13 @@
 // ------------
 // Strata's engine loads ONE control vector at a fixed scale (--control-vector-scaled) and
 // switches it per request, which the server reads from the request field
-// `experimental_speed_projection` (true = vector active, false = stock model). OpenCode V2
-// exposes arbitrary keys on the session request options, so this plugin injects it:
+// `experimental_speed_projection` (true = vector active, false = stock model). OpenCode V2's
+// openai-compatible protocol only forwards a known allowlist of provider options to the JSON
+// body (unknown event.options keys are dropped), so the plugin injects the field into the raw
+// HTTP JSON body instead:
 //
-//   * ctx.session.hook("context") - when the request goes to the local Strata provider, sets
-//                                   event.options.experimental_speed_projection from this
+//   * ctx.session.hook("http.request") - for requests to the local Strata provider, rewrites the
+//                                   JSON body to add experimental_speed_projection from this
 //                                   session's state. (V1: "chat.params".)
 //   * strata_refusal tool         - model-callable toggle. Registered via ctx.tool.transform.
 //   * /refuse on|off|status|clear - user command typed in chat. Registered via the V2 prompt
@@ -328,20 +330,44 @@ export default {
       }
     }
 
-    // ---- V2 session hook: inject the per-session state into Strata-bound requests only. ----
+    // ---- V2 hook: inject the per-session state into Strata-bound request bodies only. ----
     // AUTO (undefined) injects false: the plugin decides, not the engine's startup default.
     // (Otherwise a vector loaded via STEER= would run permissive in AUTO while the dot showed neutral.)
-    await ctx.session.hook("context", (event: any) => {
+    // V2's openai-compatible protocol builds the JSON body from a fixed allowlist and drops
+    // unknown event.options keys, so patch the raw HTTP request body instead.
+    await ctx.session.hook("http.request", async (event: any) => {
       const pid = String(event?.model?.providerID ?? "");
       const mid = String(event?.model?.id ?? "");
       if (!isStrata(pid, mid)) return;
+      const req: Request | undefined = event?.request;
+      if (!req || typeof req.clone !== "function") return;
+      const contentType = String(req.headers?.get?.("content-type") ?? "").toLowerCase();
+      if (!contentType.includes("json")) return;
+      let body: any;
+      try {
+        body = JSON.parse(await req.clone().text());
+      } catch {
+        return;
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return;
       const sessionID = String(event?.sessionID ?? "");
       const st = effective(sessionID) ?? false;
-      if (!event.options || typeof event.options !== "object") event.options = {};
-      // V2 SessionRequestOptions: typed keys are generation settings, any other key is a
-      // provider option forwarded to the provider SDK / request body.
-      event.options[FIELD] = st;
-      log(sessionID, `inject ${FIELD}=${st} (provider ${pid || "?"})`);
+      if (body[FIELD] === st) return;
+      body[FIELD] = st;
+      try {
+        const headers = new Headers(req.headers);
+        headers.delete("content-length");
+        event.request = new Request(req.url, {
+          method: req.method,
+          headers,
+          body: JSON.stringify(body),
+          signal: req.signal,
+        });
+      } catch (e) {
+        log(sessionID, "http body rewrite failed:", e);
+        return;
+      }
+      log(sessionID, `inject ${FIELD}=${st} (provider ${pid || "?"}, kind ${event?.kind ?? "?"})`);
       if (st) void appLog("info", `inject true session=${sessionID} provider=${pid || "?"}`);
     });
 
