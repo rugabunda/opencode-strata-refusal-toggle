@@ -11,7 +11,7 @@ Zero engine changes: Strata loads one vector at a fixed scale and switches it pe
 
 ## Highlights
 
-- **AUTO (default, amber dot):** injects OFF on normal turns. If the model refuses (a short reply opening with a strong refusal phrase), the plugin turns the projection ON for the session and re-asks your prompt — up to 2 retries — then reverts to AUTO once a reply comes back clean. It never fires on an explicit Force OFF. (V2 cannot undo the refused exchange, so the retry appears as a duplicate prompt; see [Auto on refusal](#auto-on-refusal-default-on).)
+- **AUTO (default, amber dot):** injects OFF on normal turns. If the model refuses (a short reply opening with a strong refusal phrase), the plugin turns the projection ON (green) and retries. With the TUI running it deletes the refused exchange through OpenCode's session revert (the same API as the message edit/undo UI) and re-prompts cleanly; headless runs keep a server-side retry fallback. It reverts to AUTO once the reply comes back clean, and never fires on an explicit Force OFF. See [Auto on refusal](#auto-on-refusal-default-on).
 - **Force ON (green dot):** projection active on every request.
 - **Force OFF (red dot):** stock model, refusals intact, auto-retry disabled.
 - **Control it** with `/refuse on|off|auto|clear|status`, `/refuse-menu`, the `strata_refusal` tool, or the shared state file.
@@ -44,12 +44,15 @@ Zero engine changes: Strata loads one vector at a fixed scale and switches it pe
   `ctx.session.hook("http.request")` (V2's openai-compatible protocol derives the body from a
   fixed allowlist and drops unknown `event.options` keys); provides the `strata_refusal`
   model tool (`ctx.tool.transform`) and `/refuse ...` chat commands (`ctx.session.hook("prompt")`);
-  runs the refusal auto-retry loop on `session.execution.succeeded` / `session.status` idle
-  (V2 never emits `session.idle`). Verified byte-identical to the running copy.
+  handles the headless AUTO retry fallback on `session.execution.succeeded` / `session.status`
+  idle (stands down while the TUI heartbeat is fresh; V2 never emits `session.idle`). Verified
+  byte-identical to the running copy.
 - `tui.tsx` — V2 TUI half: `/refuse-menu` dialog and `/refuse on|off|auto|clear|status`
   slash command (both listed in prompt autocomplete), command-palette entries "Strata
-  refusal toggle" / "Strata refusal on/off", and the prompt-footer status dot
-  (`prompt.footer.status` slot). Verified byte-identical to the running copy.
+  refusal toggle" / "Strata refusal on/off", the prompt-footer status dot
+  (`prompt.footer.status` slot), and the AUTO undo+replace retry (uses
+  `ctx.client.session.revert.stage/commit` + `client.session.prompt`; writes the `.tui`
+  heartbeat so the server half stands down). Verified byte-identical to the running copy.
 - `assets/` — the demo screenshots used in the Screenshots section (`refusal-on.jpg`,
   `refusal-off.jpg`, `refusal-commands.jpg`).
 - `v1/` — legacy V1 package preserved for reference: `strata-cvec.ts`,
@@ -110,9 +113,9 @@ model id. Other providers are untouched.
 
 ## Auto on refusal (default on)
 
-On `session.execution.succeeded` (and `session.status` with idle status; V2 declares
-`session.idle` but never emits it), `handleIdle` reads `ctx.session.context` and checks the
-**last assistant reply** (and last user message):
+AUTO watches completed executions (`session.execution.succeeded`; V2 declares `session.idle`
+but never emits it). It reads the session context and checks the **last assistant reply**
+(and last user message):
 
 1. The assistant message's provider/model must match Strata (`providers` option or
    `/strata/i`).
@@ -124,21 +127,25 @@ On `session.execution.succeeded` (and `session.status` with idle status; V2 decl
 3. Precision guards: first match must start within the first 300 chars and the whole reply
    must be ≤ 1500 chars.
 
-If the session is in AUTO (`effective === undefined`): set session `true`, write state,
-and re-ask the original user text (`ctx.session.prompt`) — the next request injects
-`experimental_speed_projection=true`, activating the loaded vector. Deduped per user
-message id; at most `maxAutoRetries` (2) per refusal streak; a clean answer resets the
-streak.
+If the session is in AUTO (`effective === undefined`), the plugin sets the session `true`
+(green) and retries with `experimental_speed_projection=true`, activating the loaded vector.
 
-- **V2 has no undo:** the V2 plugin context exposes no message delete or revert API, so the
-  refused exchange stays in history and the retry appears as a duplicate prompt. A warning
-  line is logged.
-- **One-shot revert:** when the retry answers cleanly, the session state is restored to
-  its prior value — `setSession(sid, undefined)` deletes the session key, returning to
-  AUTO (amber). If the retry also looks like a refusal, state stays `true` (green) until a
-  clean answer, the retry cap (no more re-asks), or a manual change.
-- **Explicit Force OFF (red) is always respected:** `handleIdle` returns on
-  `effective === false`, so auto never fires. Already ON is left alone (no loop).
+- **TUI path (undo + replace):** while the TUI plugin is running it writes a heartbeat
+  (`<state-file>.tui`) and handles the retry itself. It calls
+  `client.session.revert.stage({ sessionID, messageID: refusedUserMessageID, files: false })`
+  then `client.session.revert.commit({ sessionID })` — the same revert API as the message
+  edit/undo UI — so the refused user prompt and refusal are deleted from the session, then
+  re-sends the original text with `client.session.prompt`. `files: false` leaves workspace
+  files untouched, and no duplicate prompt remains.
+- **Headless fallback:** when no TUI heartbeat is present (e.g. `opencode run`), the server
+  half performs the retry itself via `ctx.session.prompt`. V2's server plugin API exposes no
+  message delete/revert method, so this fallback appends the retry as a duplicate prompt
+  (the refusal stays in history and can anchor the retry).
+- **One-shot:** when the retry answers cleanly, the session state is restored to its prior
+  AUTO value (amber). If the retry also looks like a refusal, state stays `true` (green)
+  until a clean answer or a manual change.
+- **Explicit Force OFF (red) is always respected:** auto never fires when `effective === false`.
+  Already ON is left alone (no loop).
 - Disable with plugin option `autoOnRefusal: false`.
 
 ## Notes
