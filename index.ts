@@ -246,8 +246,21 @@ export default {
         .join("\n");
     };
 
+    // While the TUI half is running (it writes a heartbeat every 1.5 s), it performs the
+    // AUTO retry itself: it can call session.revert to delete the refused exchange before
+    // re-prompting. The server half only keeps the headless fallback (duplicate prompt).
+    function tuiActive(): boolean {
+      try {
+        const st = fs.statSync(statePath() + ".tui");
+        return Date.now() - st.mtimeMs < 8000;
+      } catch {
+        return false;
+      }
+    }
+
     async function handleIdle(sessionID: string): Promise<void> {
       if (!opts.autoOnRefusal) return;
+      if (tuiActive()) return;
       const st: AutoState =
         auto.get(sessionID) ?? { retries: 0, lastUserID: "", sending: false, prev: undefined, oneShot: false };
       auto.set(sessionID, st);

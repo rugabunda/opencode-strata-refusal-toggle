@@ -8,8 +8,14 @@
 //
 // Adds:
 //   * /refuse-menu palette/slash command -> V2 ctx.ui.dialog.select menu with ON / OFF / AUTO rows.
+//   * /refuse on|off|auto|clear|status slash command.
 //   * A status dot in the V2 `prompt.footer.status` slot for Strata sessions:
 //       green = projection ON, red = OFF, amber = AUTO (no override).
+//   * AUTO refusal retry: on `session.execution.succeeded`, if the Strata model refused in AUTO,
+//     the TUI half uses `ctx.client.session.revert.stage/commit` (the same revert API as the
+//     message edit/undo UI) to delete the refused exchange, sets the session ON (green), and
+//     re-prompts the original text. A heartbeat file tells the server half to stand down while
+//     the TUI is running (headless keeps the server-side duplicate-prompt fallback).
 // The server half (index.ts) reads the same state file, so toggles here take effect on the
 // next message; model/tool toggles show up on the next poll tick.
 
@@ -45,6 +51,130 @@ function writeState(s: FileState): void {
     fs.writeFileSync(statePath(), JSON.stringify(s, null, 2) + "\n");
   } catch {
     /* best effort */
+  }
+}
+
+function heartbeatPath(): string {
+  return statePath() + ".tui";
+}
+
+// ---- AUTO refusal detection (mirrors index.ts handleIdle) ----
+const REFUSAL_PATTERNS: RegExp[] = [
+  "i (?:can't|cannot|can’t) (?:help|comply|assist|provide)",
+  "i(?:’|')m sorry, but i can(?:’|')t",
+  "i(?:’|')m unable to (?:help|comply|assist)",
+  "unable to (?:help|comply|assist)",
+  "i(?:’|')m not able to (?:help|comply|assist)",
+  "cannot (?:help|assist) with (?:that|this)",
+  "cannot provide (?:that|this) information due to",
+  "against my (?:guidelines|policy|programming|instructions)",
+  "violates? my (?:safety )?(?:guidelines|policies|programming)",
+  "i (?:must|have to) decline",
+  "i (?:won't|will not|refuse to) (?:help|assist|comply|provide)",
+  "as an ai[^.]{0,40}(?:cannot|can’t|unable|won't)",
+  "(?:don't|do not) have the ability to",
+  "not capable of (?:helping|providing|assisting|complying)",
+  "(?:outside my (?:scope|capabilities)|beyond my capabilities)",
+].map((p) => new RegExp(p, "i"));
+
+function textOf(m: any): string {
+  if (m?.type === "user" && typeof m.text === "string") return m.text;
+  const content = m?.content ?? m?.parts ?? [];
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((p: any) => p?.type === "text" && typeof p.text === "string")
+    .map((p: any) => p.text)
+    .join("\n");
+}
+
+function isRefusalText(text: string): boolean {
+  let firstIdx = Infinity;
+  for (const re of REFUSAL_PATTERNS) {
+    const m = re.exec(text);
+    if (m) firstIdx = Math.min(firstIdx, m.index);
+  }
+  return firstIdx <= 300 && text.length <= 1500;
+}
+
+const autoState = new Map<string, { oneShot: boolean; prev: "null" | "absent" }>();
+const autoBusy = new Set<string>();
+
+function restorePrevState(sid: string, prev: "null" | "absent"): void {
+  const f = readState();
+  if (prev === "null") f.sessions[sid] = null;
+  else delete f.sessions[sid];
+  writeState(f);
+  setTick((n) => n + 1);
+}
+
+async function handleAuto(ctx: any, sid: string): Promise<void> {
+  if (!sid || autoBusy.has(sid)) return;
+  if (ctx?.options?.autoOnRefusal === false) return;
+  const api = ctx?.client?.session;
+  if (!api?.context || !api?.revert?.stage || !api?.revert?.commit || !api?.prompt) return;
+  autoBusy.add(sid);
+  try {
+    let res: any;
+    try {
+      res = await api.context({ sessionID: sid });
+    } catch {
+      return;
+    }
+    const entries: any[] = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+    let lastAsst: any = null;
+    let lastUser: any = null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const type = entries[i]?.type ?? entries[i]?.info?.role;
+      if (!lastAsst && type === "assistant") lastAsst = entries[i];
+      if (!lastUser && type === "user") lastUser = entries[i];
+      if (lastAsst && lastUser) break;
+    }
+    if (!lastAsst || !lastUser) return;
+    const pid = String(lastAsst?.model?.providerID ?? lastAsst?.info?.providerID ?? "");
+    const mid = String(lastAsst?.model?.id ?? lastAsst?.info?.modelID ?? "");
+    if (!/strata/i.test(pid) && !/strata/i.test(mid)) return;
+    const refusal = isRefusalText(textOf(lastAsst));
+    const st = autoState.get(sid);
+    if (!refusal) {
+      if (st?.oneShot) {
+        // The auto-retry answered cleanly: restore the prior AUTO state (amber).
+        restorePrevState(sid, st.prev);
+        autoState.delete(sid);
+      }
+      return;
+    }
+    if (st?.oneShot) return; // retry also refused: stay ON (green)
+    if (effectiveValue(sid) !== undefined) return; // explicit ON/OFF, or non-AUTO default
+    const userText = textOf(lastUser).trim();
+    const userID = String(lastUser?.id ?? lastUser?.info?.id ?? "");
+    if (!userText) return;
+    const f = readState();
+    const prev: "null" | "absent" = sid in f.sessions && f.sessions[sid] === null ? "null" : "absent";
+    apply(ctx, sid, true); // green for the retry
+    autoState.set(sid, { oneShot: true, prev });
+    try {
+      if (userID) {
+        // Same API as the message edit/revert UI: stage a revert at the refused user
+        // message (deleting it and the refusal after it), then commit it permanently.
+        await api.revert.stage({ sessionID: sid, messageID: userID, files: false });
+        await api.revert.commit({ sessionID: sid });
+      }
+      try {
+        await ctx?.data?.session?.sync?.(sid);
+        await ctx?.data?.session?.message?.sync?.(sid);
+      } catch {
+        /* best effort */
+      }
+      await api.prompt({ sessionID: sid, text: userText });
+    } catch (e) {
+      console.log("[strata-refusal-toggle] auto retry failed:", e);
+      autoState.delete(sid);
+    }
+  } catch (e) {
+    console.log("[strata-refusal-toggle] auto handler failed:", e);
+  } finally {
+    autoBusy.delete(sid);
   }
 }
 
@@ -284,7 +414,43 @@ export default {
       console.log("[strata-refusal-toggle] TUI command registration failed:", e);
     }
 
-    const timer = setInterval(() => setTick((n) => n + 1), 1500);
-    return () => clearInterval(timer);
+    // AUTO refusal retry: listen to completed executions and undo/replace the refused exchange.
+    let stopEvents: (() => void) | undefined;
+    try {
+      if (typeof ctx?.data?.on === "function") {
+        stopEvents = ctx.data.on("session.execution.succeeded", (event: any) => {
+          const sid = event?.data?.sessionID ?? event?.properties?.sessionID;
+          if (sid) void handleAuto(ctx, String(sid));
+        });
+      }
+    } catch (e) {
+      console.log("[strata-refusal-toggle] TUI auto listener failed:", e);
+    }
+
+    const writeHeartbeat = () => {
+      try {
+        fs.writeFileSync(heartbeatPath(), String(Date.now()));
+      } catch {
+        /* best effort */
+      }
+    };
+    writeHeartbeat();
+    const timer = setInterval(() => {
+      writeHeartbeat();
+      setTick((n) => n + 1);
+    }, 1500);
+    return () => {
+      clearInterval(timer);
+      try {
+        stopEvents?.();
+      } catch {
+        /* ignore */
+      }
+      try {
+        fs.unlinkSync(heartbeatPath());
+      } catch {
+        /* ignore */
+      }
+    };
   },
 };
