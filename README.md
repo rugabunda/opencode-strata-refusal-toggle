@@ -1,13 +1,20 @@
 # opencode-strata-refusal-toggle — opencode V2 plugin
 
-Per-session on/off toggle for the local Strata server's control vector
-(`experimental_speed_projection`). Same idea for both model setups: Qwen3.8's built-in
-Strata "experimental speed projection" (vector loaded at startup, layers 4–44) and the
-Qwen4 Cudecnik refusal projection loaded via `STEER=refusal` in a Strata batch loader
-(layers 12–29). Zero engine changes: Strata loads one vector at a fixed scale and
-switches it per request; this plugin supplies that per-request field from inside opencode.
-It is model-agnostic — it only sends the boolean field; each engine applies whatever
-vector it was started with.
+A per-session on/off toggle for Strata's refusal projection (`experimental_speed_projection`), with an **AUTO** mode that turns the projection on for you when the model refuses.
+
+**Works with both local Strata model setups** — the plugin is model-agnostic: it only sends the per-request boolean `experimental_speed_projection`, and each engine applies the vector it was started with.
+
+- **Qwen3.8** — Strata's built-in "experimental speed projection" (Qwen3.8's own vector, loaded at startup, layers 4–44).
+- **Qwen4** — the Cudecnik refusal projection loaded via `STEER=refusal` in a Strata batch loader (layers 12–29).
+
+Zero engine changes: Strata loads one vector at a fixed scale and switches it per request; this plugin supplies that field from inside OpenCode.
+
+## Highlights
+
+- **AUTO (default, amber dot):** injects OFF on normal turns. If the model refuses (a short reply opening with a strong refusal phrase), the plugin turns the projection ON for the session and re-asks your prompt — up to 2 retries — then reverts to AUTO once a reply comes back clean. It never fires on an explicit Force OFF. (V2 cannot undo the refused exchange, so the retry appears as a duplicate prompt; see [Auto on refusal](#auto-on-refusal-default-on).)
+- **Force ON (green dot):** projection active on every request.
+- **Force OFF (red dot):** stock model, refusals intact, auto-retry disabled.
+- **Control it** with `/refuse on|off|auto|clear|status`, `/refuse-menu`, the `strata_refusal` tool, or the shared state file.
 
 ## Screenshots
 
