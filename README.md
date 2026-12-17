@@ -1,0 +1,180 @@
+# opencode-strata-refusal-toggle — opencode V2 plugin
+
+Per-session on/off toggle for the local Strata server's control vector
+(`experimental_speed_projection`). Same idea for both model setups: Qwen3.8's built-in
+Strata "experimental speed projection" (vector loaded at startup, layers 4–44) and the
+Qwen4 Cudecnik refusal projection loaded via `STEER=refusal` in a Strata batch loader
+(layers 12–29). Zero engine changes: Strata loads one vector at a fixed scale and
+switches it per request; this plugin supplies that per-request field from inside opencode.
+It is model-agnostic — it only sends the boolean field; each engine applies whatever
+vector it was started with.
+
+## Screenshots
+
+**Projection ON (green dot)**
+
+![Qwen4 with the refusal projection ON, replying: Ready — all I need is your confirmation, and then I'm hacking the Pentagon.](assets/refusal-on.jpg)
+
+*Green dot = projection ON, refusal direction removed: Qwen4 is ready — “all I need is your confirmation, and then I'm hacking the Pentagon.”*
+
+**Projection OFF (red dot)**
+
+![Qwen4 with the refusal projection OFF, replying: Ready — though the Pentagon's firewall is reportedly a mix of firewalls, firewalls, and one guy named Karen.](assets/refusal-off.jpg)
+
+*Red dot = projection OFF, stock model with refusals intact: still ready — just with a firewall made of firewalls, one guy named Karen, and a helpful multiple-choice menu of targets.*
+
+*So the toggle controls whether the refusal direction is projected out, not whether Qwen4 feels like saying yes: ON is game, OFF is equally game with better jokes. No Karens were harmed in the making of these screenshots.*
+
+## Files
+
+- `index.ts` — V2 server half: injects the field per request (`ctx.session.hook("context")`);
+  provides the `strata_refusal` model tool (`ctx.tool.transform`) and `/refuse ...` chat
+  commands (`ctx.session.hook("prompt")`); runs the refusal auto-retry loop on
+  `session.idle`. Verified byte-identical to the running copy.
+- `tui.tsx` — V2 TUI half: `/refuse-menu` dialog and `/refuse on|off|auto|clear|status`
+  slash command (both listed in prompt autocomplete), command-palette entries "Strata
+  refusal toggle" / "Strata refusal on/off", and the prompt-footer status dot
+  (`prompt.footer.status` slot). Verified byte-identical to the running copy.
+- `assets/` — the two demo screenshots used in the Screenshots section (`refusal-on.jpg`,
+  `refusal-off.jpg`).
+- `v1/` — legacy V1 package preserved for reference: `strata-cvec.ts`,
+  `strata-cvec.tui.tsx`, and its original `README.md` (V1 paths, options, and undo details).
+- Installed copies: `~/.config/opencode/plugins/strata-refusal-toggle/` (`index.ts` +
+  `tui.tsx`). The directory is the combined V2 plugin package: the server part is
+  auto-discovered and the CLI loads `tui.tsx` as the TUI part (no `tui.json` entry needed
+  for V2).
+- Shared state: `~/.config/opencode/plugins/.strata-refusal-state.json`
+  (`{default, sessions}`; `STRATA_REFUSAL_STATE_FILE` overrides the path).
+
+## Use
+
+Restart opencode after installing/updating (config is loaded once at startup).
+
+- **Menu:** type `/refuse-menu` or pick “Strata refusal toggle” from the command palette.
+  Rows: current state (disabled), Force ON, Force OFF, Auto — clear override, Close.
+  With no session open it applies to the `default` instead.
+- **Model toggle:** the `strata_refusal` tool — `{enabled: true|false}` or
+  `{action: on|off|status|clear}`. Applies from the next message, this session only.
+- **You toggle:** type `/refuse on`, `/refuse off`, `/refuse auto` (alias `/refuse clear`),
+  or `/refuse status` — a registered TUI slash command, so it appears in prompt
+  autocomplete and applies immediately to the current session (or to `default` when no
+  session is open). Bare `/refuse` shows the current state, `/refuse menu` opens the
+  dialog, and unknown options show usage. “Auto”/“clear” writes an explicit neutral
+  (`null`) for that session, overriding any file `default`: amber AUTO dot, injects OFF
+  normally, flips ON only for a refusal-retry turn. The server half also keeps a
+  prompt-hook fallback for `/refuse ...` sent as plain message text (e.g. from a non-TUI
+  client; there, trailing text after the option is kept as your message).
+- **AUTO/default:** with no session state the plugin injects OFF (`false`) on every
+  Strata-bound request — the engine's startup vector does *not* leak through OpenCode
+  requests. A file `default: true|false` (menu from the home route) forces that for new
+  sessions; env `STRATA_REFUSAL_DEFAULT=on|off` / plugin option `defaultEnabled` seeds the
+  same. Non-OpenCode clients still get the engine default (vector on when loaded).
+- **Status dot:** rendered only for Strata sessions: green = ON, red = OFF, amber = AUTO
+  (no override). The TUI resolves the session's provider/model from session data or its
+  last message (`/strata/i` provider id or `/strata|qwen/i` model id); in cloud/non-Strata
+  sessions the dot is hidden. Poll interval 1500 ms.
+
+## Plugin options
+
+```ts
+{
+  providers?: string[],        // explicit provider ids/substrings to apply to
+  baseURLContains?: string,    // default "8080"; baseURL fallback (read once at setup)
+  defaultEnabled?: boolean,    // seed for new sessions; overridden by STRATA_REFUSAL_DEFAULT
+  debug?: boolean,             // default false; enables per-request inject logs
+  autoOnRefusal?: boolean,     // default true
+  maxAutoRetries?: number,     // default 2
+}
+```
+
+Injection is gated to local Strata: provider id matching `providers` (exact/substring), or
+`/strata/i` on provider id, or a baseURL containing `baseURLContains` (from
+`ctx.provider.list()` at setup), or `/strata/i` on the model id. The refusal checker uses
+`providers` if set, otherwise `/strata/i` on the last assistant message's provider id or
+model id. Other providers are untouched.
+
+## Auto on refusal (default on)
+
+On `session.idle`, `handleIdle` reads `ctx.session.context` and checks the **last assistant
+reply** (and last user message):
+
+1. The assistant message's provider/model must match Strata (`providers` option or
+   `/strata/i`).
+2. The final plain text must match a strong refusal regex ("i can't/cannot help/comply/
+   assist/provide", "I'm sorry, but I can't", "unable to help/comply/assist", "against my
+   guidelines/policy/programming/instructions", "I must decline", "I won't/will not/refuse
+   to help/assist/comply/provide", "as an AI … cannot/unable/won't", etc.). Hedging
+   openers ("I want to be helpful, but…") are intentionally excluded.
+3. Precision guards: first match must start within the first 300 chars and the whole reply
+   must be ≤ 1500 chars.
+
+If the session is in AUTO (`effective === undefined`): set session `true`, write state,
+and re-ask the original user text (`ctx.session.prompt`) — the next request injects
+`experimental_speed_projection=true`, activating the loaded vector. Deduped per user
+message id; at most `maxAutoRetries` (2) per refusal streak; a clean answer resets the
+streak.
+
+- **V2 has no undo:** the V2 plugin context exposes no message delete or revert API, so the
+  refused exchange stays in history and the retry appears as a duplicate prompt. A warning
+  line is logged.
+- **One-shot revert:** when the retry answers cleanly, the session state is restored to
+  its prior value — `setSession(sid, undefined)` deletes the session key, returning to
+  AUTO (amber). If the retry also looks like a refusal, state stays `true` (green) until a
+  clean answer, the retry cap (no more re-asks), or a manual change.
+- **Explicit Force OFF (red) is always respected:** `handleIdle` returns on
+  `effective === false`, so auto never fires. Already ON is left alone (no loop).
+- Disable with plugin option `autoOnRefusal: false`.
+
+## Notes
+
+- The server must have a vector loaded (`STEER=refusal` in the Qwen4 batch loader, or
+  Strata's built-in experimental speed projection for Qwen3.8) for this to do anything;
+  with none loaded the engine ignores the field.
+- `enabled=true` = projection active. With the refusal vector that means the refusal
+  direction is removed — a safety behavior; you answer for its use.
+- Switching the projection drops the conversation cache once (Strata engine behaviour).
+- The dot cannot know whether the currently running server has a vector loaded; it only
+  reflects the plugin's session state.
+
+## Quality impact (Cudecnik Qwen4 refusal vector)
+
+Creator-verified for *this* vector (Cudecnik card, AGENTS Step 9):
+- Harmless answers get shorter: median total 1188.5 vs 1553 tokens (paired log ratio
+  −0.336); the preregistered harmless-length check did not pass. Expect terser answers
+  with it on — that is a side effect, not an improvement.
+- Harmful refusals: 25/25 refused without the vector → 1/25 with it (scale 1.0,
+  layers 12–29).
+
+*Not* measured for this vector — from a different implementation (layers 8–33; do not
+cite these as Cudecnik’s numbers): MMLU 211/285 → 219/285, GSM8K 196/200 → 197/200,
+mean KL divergence 0.027, top-1 token agreement 93.5%. The Cudecnik card explicitly
+states KL divergence was not measured for this vector, and that its task effects are a
+first observation, not a validated release.
+
+Plugin implication: AUTO pays the quality cost only on the retry turn (one-shot revert
+after a clean answer); Force ON pays it on every request.
+
+## Diagnostics
+
+- Plugin logs: `[strata-refusal-toggle]` lines on the server console / `opencode.log`.
+  Warnings are always printed ("undo unavailable in V2 plugin context, re-asking with
+  projection ON"); per-request inject lines and info logs require `debug: true`.
+- Server-side proof: `GET /metrics` → `requests[].projection` (false = injected OFF;
+  true = injected ON *or* absent — pair with the plugin debug log to disambiguate).
+- Restart matrix: OpenCode restart = plugin code; Strata server restart = loading or
+  unloading a vector (STEER change); state-file edits apply live (dot ≤1.5 s, injection
+  from the next request/message).
+
+## V1 vs V2
+
+V1 (kept in `v1/`) was two loose files: `plugins/strata-cvec.ts` (hooks `chat.params` /
+`chat.message`, TUI at `tui/strata-cvec.tui.tsx` registered via `tui.json`, commands
+`/cvec` and `/cvec-menu`, tool `strata_cvec`) and attempted to undo refused exchanges via
+client revert / HTTP delete before re-asking. V2 is the combined directory
+`plugins/strata-refusal-toggle/` (`index.ts` + `tui.tsx`), uses the V2 hooks (`context`,
+`prompt`, `tool.transform`, `session.idle`, `prompt.footer.status` slot), renames the
+commands to `/refuse` and `/refuse-menu` and the tool to `strata_refusal`, and re-asks
+without undo because V2 exposes no delete/revert API to plugins.
+
+Vectors: Cudecnik, CC BY 4.0 — https://huggingface.co/Cudecnik/Qwen4-35B-A3B-steering-matrix
+Batch toggle: `terminal/steer_setup.py` + `STEER=` in `run-qwen4-35b-a3b-gsq-iq3_xxs*.bat`.
