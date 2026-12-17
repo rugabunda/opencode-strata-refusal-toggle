@@ -194,9 +194,12 @@ after a clean answer); Force ON pays it on every request.
 
 ## Diagnostics
 
-- Plugin logs: `[strata-refusal-toggle]` lines on the server console / `opencode.log`.
-  Warnings are always printed ("undo unavailable in V2 plugin context, re-asking with
-  projection ON"); per-request inject lines and info logs require `debug: true`.
+- Plugin logs: `[strata-refusal-toggle]` lines on the TUI/server console and `opencode.log`.
+  TUI AUTO failures log `auto retry failed` / `TUI auto listener failed`; the headless server
+  fallback warns `undo unavailable in V2 plugin context, re-asking with projection ON`.
+  Per-request inject lines and info logs require `debug: true`. TUI undo/replace is
+  confirmed by `session.revert.stage` (`files=false`) + `session.revert.commit` lines in
+  `opencode.log` and a `projection=true` request right after the refusal in `/metrics`.
 - Server-side proof: `GET /metrics` → `requests[].projection` (false = injected OFF;
   true = injected ON *or* absent — pair with the plugin debug log to disambiguate).
 - Restart matrix: OpenCode restart = plugin code; Strata server restart = loading or
@@ -212,8 +215,10 @@ client revert / HTTP delete before re-asking. V2 is the combined directory
 `plugins/strata-refusal-toggle/` (`index.ts` + `tui.tsx`), uses the V2 hooks
 (`http.request`, `prompt`, `tool.transform`, `session.execution.succeeded`,
 `prompt.footer.status` slot), renames the commands to `/refuse` and `/refuse-menu` and the
-tool to `strata_refusal`, and re-asks without undo because V2 exposes no delete/revert API
-to plugins.
+tool to `strata_refusal`. The TUI half uses `ctx.client.session.revert.stage/commit` (the
+same revert API as the message edit/undo UI) to delete the refused exchange before
+re-prompting; the server half (V2's server plugin API has no delete/revert method) keeps
+the duplicate-prompt fallback for headless runs without a TUI heartbeat.
 
 Vectors: Cudecnik, CC BY 4.0 — https://huggingface.co/Cudecnik/Qwen4-35B-A3B-steering-matrix
 Batch toggle: `terminal/steer_setup.py` + `STEER=` in `run-qwen4-35b-a3b-gsq-iq3_xxs*.bat`.
