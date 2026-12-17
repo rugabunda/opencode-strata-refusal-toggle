@@ -11,6 +11,12 @@ vector it was started with.
 
 ## Screenshots
 
+**Commands in autocomplete**
+
+![Typing /refus in the OpenCode prompt shows /refuse and /refuse-menu in the completion list.](assets/refusal-commands.jpg)
+
+*The menu as you meet it: typing `/refus…` lists both `/refuse` (set projection `on|off|auto|clear|status` directly) and `/refuse-menu` (the ON/OFF/AUTO picker). Amber dot = AUTO.*
+
 **Projection ON (green dot)**
 
 ![Qwen4 with the refusal projection ON, replying: Ready — all I need is your confirmation, and then I'm hacking the Pentagon.](assets/refusal-on.jpg)
@@ -35,8 +41,8 @@ vector it was started with.
   slash command (both listed in prompt autocomplete), command-palette entries "Strata
   refusal toggle" / "Strata refusal on/off", and the prompt-footer status dot
   (`prompt.footer.status` slot). Verified byte-identical to the running copy.
-- `assets/` — the two demo screenshots used in the Screenshots section (`refusal-on.jpg`,
-  `refusal-off.jpg`).
+- `assets/` — the demo screenshots used in the Screenshots section (`refusal-on.jpg`,
+  `refusal-off.jpg`, `refusal-commands.jpg`).
 - `v1/` — legacy V1 package preserved for reference: `strata-cvec.ts`,
   `strata-cvec.tui.tsx`, and its original `README.md` (V1 paths, options, and undo details).
 - Installed copies: `~/.config/opencode/plugins/strata-refusal-toggle/` (`index.ts` +
