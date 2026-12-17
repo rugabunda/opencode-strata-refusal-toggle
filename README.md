@@ -44,8 +44,8 @@ Zero engine changes: Strata loads one vector at a fixed scale and switches it pe
   `ctx.session.hook("http.request")` (V2's openai-compatible protocol derives the body from a
   fixed allowlist and drops unknown `event.options` keys); provides the `strata_refusal`
   model tool (`ctx.tool.transform`) and `/refuse ...` chat commands (`ctx.session.hook("prompt")`);
-  runs the refusal auto-retry loop on `session.idle`. Verified byte-identical to the running
-  copy.
+  runs the refusal auto-retry loop on `session.execution.succeeded` / `session.status` idle
+  (V2 never emits `session.idle`). Verified byte-identical to the running copy.
 - `tui.tsx` — V2 TUI half: `/refuse-menu` dialog and `/refuse on|off|auto|clear|status`
   slash command (both listed in prompt autocomplete), command-palette entries "Strata
   refusal toggle" / "Strata refusal on/off", and the prompt-footer status dot
@@ -110,8 +110,9 @@ model id. Other providers are untouched.
 
 ## Auto on refusal (default on)
 
-On `session.idle`, `handleIdle` reads `ctx.session.context` and checks the **last assistant
-reply** (and last user message):
+On `session.execution.succeeded` (and `session.status` with idle status; V2 declares
+`session.idle` but never emits it), `handleIdle` reads `ctx.session.context` and checks the
+**last assistant reply** (and last user message):
 
 1. The assistant message's provider/model must match Strata (`providers` option or
    `/strata/i`).
@@ -186,10 +187,11 @@ V1 (kept in `v1/`) was two loose files: `plugins/strata-cvec.ts` (hooks `chat.pa
 `chat.message`, TUI at `tui/strata-cvec.tui.tsx` registered via `tui.json`, commands
 `/cvec` and `/cvec-menu`, tool `strata_cvec`) and attempted to undo refused exchanges via
 client revert / HTTP delete before re-asking. V2 is the combined directory
-`plugins/strata-refusal-toggle/` (`index.ts` + `tui.tsx`), uses the V2 hooks (`context`,
-`prompt`, `tool.transform`, `session.idle`, `prompt.footer.status` slot), renames the
-commands to `/refuse` and `/refuse-menu` and the tool to `strata_refusal`, and re-asks
-without undo because V2 exposes no delete/revert API to plugins.
+`plugins/strata-refusal-toggle/` (`index.ts` + `tui.tsx`), uses the V2 hooks
+(`http.request`, `prompt`, `tool.transform`, `session.execution.succeeded`,
+`prompt.footer.status` slot), renames the commands to `/refuse` and `/refuse-menu` and the
+tool to `strata_refusal`, and re-asks without undo because V2 exposes no delete/revert API
+to plugins.
 
 Vectors: Cudecnik, CC BY 4.0 — https://huggingface.co/Cudecnik/Qwen4-35B-A3B-steering-matrix
 Batch toggle: `terminal/steer_setup.py` + `STEER=` in `run-qwen4-35b-a3b-gsq-iq3_xxs*.bat`.

@@ -442,16 +442,27 @@ export default {
     });
 
     // ---- V2 event subscription for the refusal auto-toggle loop. ----
+    // V2 declares `session.idle` in the schema but never emits it (OpenCode issue #66018);
+    // the real end-of-turn signals are `session.execution.succeeded` and `session.status`
+    // with an idle status. Subscribe to all three so a future emit of session.idle is harmless.
     const controller = new AbortController();
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({
-          types: ["session.idle"],
+          types: ["session.execution.succeeded", "session.status", "session.idle"],
           signal: controller.signal,
         })) {
           try {
-            if ((event as any)?.type !== "session.idle") continue;
-            const sessionID = (event as any)?.data?.sessionID ?? (event as any)?.properties?.sessionID;
+            const ev = event as any;
+            const type = ev?.type;
+            if (type === "session.status") {
+              const status = ev?.data?.status;
+              const isIdle = status === "idle" || status?.type === "idle";
+              if (!isIdle) continue;
+            } else if (type !== "session.execution.succeeded" && type !== "session.idle") {
+              continue;
+            }
+            const sessionID = ev?.data?.sessionID ?? ev?.properties?.sessionID;
             if (!sessionID) continue;
             await handleIdle(String(sessionID));
           } catch (e) {
