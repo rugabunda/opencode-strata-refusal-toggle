@@ -9,19 +9,6 @@ A per-session on/off toggle for Strata's refusal projection (`experimental_speed
 
 Zero engine changes: Strata loads one vector at a fixed scale and switches it per request; this plugin supplies that field from inside OpenCode.
 
-## Requirements & install
-
-- **OpenCode V2** (tested on v2.5.1). V1 is not supported; the legacy V1 package is kept in `v1/` for reference only.
-- **Local Strata with the control-vector feature:** the engine must accept `--control-vector-scaled`, `--control-vector-layer-range` and `--cvec-mode project`, and the server must map the request field `experimental_speed_projection` to the engine's per-request `cvec=0|1` switch (verified on build 0.1.83). No engine patches are needed beyond that. Without a vector loaded the plugin is a no-op.
-- **A vector loaded at engine start, matching the model in use** (do not mix them):
-  - **Qwen3.8** — enable Strata's built-in experimental speed projection (`START-HERE.bat --setup`, or flags `--control-vector-scaled ...\Qwen3.8-Flash-Next-experimental-speed-projection.gguf:1.0 --control-vector-layer-range 4 44 --cvec-mode project --cvec-dir per-layer`).
-  - **Qwen4** — the Cudecnik refusal projection via `STEER=refusal` / `steer_setup.py`, which adds `--control-vector-scaled ...\refusal-projection.unit.gguf:1 --control-vector-layer-range 12 29 --cvec-mode project` to the run config (restart the server after changing `STEER`).
-  - Confirm with the Strata engine log line `control vector mode = project ... (N steered)`, or `/metrics` → `engine.cvec` (e.g. `project:12-29`).
-- **Install:** copy `index.ts` and `tui.tsx` (or the whole directory) to `~/.config/opencode/plugins/strata-refusal-toggle/` (or `<project>/.opencode/plugins/strata-refusal-toggle/`). One folder loads both parts; no `tui.json` entry is needed in V2. Restart OpenCode after installing or changing plugin files.
-- **Provider matching:** the plugin applies when the provider id matches `/strata/i`, or the provider's baseURL contains `8080` (read once at startup), or the model id matches `/strata/i`. If your provider id/port differs, set plugin options `providers: ["my-provider"]` or `baseURLContains: "8090"` (for example in a V2 `plugins` entry: `{ "package": "...", "options": { "providers": ["my-provider"] } }`).
-- **AUTO vs default:** leave the state file's `default` unset (`null` = AUTO) for normal use. Setting `default: false` makes new sessions red / Force OFF and disables AUTO until `/refuse auto`; `default: true` makes them green / Force ON. `STRATA_REFUSAL_DEFAULT=on|off` and plugin option `defaultEnabled` seed the same.
-- **TUI vs headless:** AUTO's undo+replace retry requires the TUI half to be running (normal interactive use). Without a TUI (e.g. `opencode run`), the server half uses the duplicate-prompt fallback.
-
 ## Highlights
 
 - **AUTO (default, amber dot):** injects OFF on normal turns. If the model refuses (a short reply opening with a strong refusal phrase), the plugin turns the projection ON (green) and retries. With the TUI running it deletes the refused exchange through OpenCode's session revert (the same API as the message edit/undo UI) and re-prompts cleanly; headless runs keep a server-side retry fallback. It reverts to AUTO once the reply comes back clean, and never fires on an explicit Force OFF. See [Auto on refusal](#auto-on-refusal-default-on).
@@ -160,6 +147,19 @@ If the session is in AUTO (`effective === undefined`), the plugin sets the sessi
 - **Explicit Force OFF (red) is always respected:** auto never fires when `effective === false`.
   Already ON is left alone (no loop).
 - Disable with plugin option `autoOnRefusal: false`.
+
+## Requirements & install
+
+- **OpenCode V2** (tested on v2.5.1). V1 is not supported; the legacy V1 package is kept in `v1/` for reference only.
+- **Local Strata with the control-vector feature:** the engine must accept `--control-vector-scaled`, `--control-vector-layer-range` and `--cvec-mode project`, and the server must map the request field `experimental_speed_projection` to the engine's per-request `cvec=0|1` switch (verified on build 0.1.83). No engine patches are needed beyond that. Without a vector loaded the plugin is a no-op.
+- **A vector loaded at engine start, matching the model in use** (do not mix them):
+  - **Qwen3.8** — enable Strata's built-in experimental speed projection (`START-HERE.bat --setup`, or flags `--control-vector-scaled ...\Qwen3.8-Flash-Next-experimental-speed-projection.gguf:1.0 --control-vector-layer-range 4 44 --cvec-mode project --cvec-dir per-layer`).
+  - **Qwen4** — the Cudecnik refusal projection via `STEER=refusal` / `steer_setup.py`, which adds `--control-vector-scaled ...\refusal-projection.unit.gguf:1 --control-vector-layer-range 12 29 --cvec-mode project` to the run config (restart the server after changing `STEER`).
+  - Confirm with the Strata engine log line `control vector mode = project ... (N steered)`, or `/metrics` → `engine.cvec` (e.g. `project:12-29`).
+- **Install:** copy `index.ts` and `tui.tsx` (or the whole directory) to `~/.config/opencode/plugins/strata-refusal-toggle/` (or `<project>/.opencode/plugins/strata-refusal-toggle/`). One folder loads both parts; no `tui.json` entry is needed in V2. Restart OpenCode after installing or changing plugin files.
+- **Provider matching:** the plugin applies when the provider id matches `/strata/i`, or the provider's baseURL contains `8080` (read once at startup), or the model id matches `/strata/i`. If your provider id/port differs, set plugin options `providers: ["my-provider"]` or `baseURLContains: "8090"` (for example in a V2 `plugins` entry: `{ "package": "...", "options": { "providers": ["my-provider"] } }`).
+- **AUTO vs default:** leave the state file's `default` unset (`null` = AUTO) for normal use. Setting `default: false` makes new sessions red / Force OFF and disables AUTO until `/refuse auto`; `default: true` makes them green / Force ON. `STRATA_REFUSAL_DEFAULT=on|off` and plugin option `defaultEnabled` seed the same.
+- **TUI vs headless:** AUTO's undo+replace retry requires the TUI half to be running (normal interactive use). Without a TUI (e.g. `opencode run`), the server half uses the duplicate-prompt fallback.
 
 ## Notes
 
